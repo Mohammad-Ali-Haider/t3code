@@ -3,15 +3,23 @@ import {
   htmlRenderCitation,
   htmlRenderCiteTop,
 } from "@t3tools/client-runtime/html-render-citation";
+import {
+  NO_HTML_RENDER_OVERFLOW,
+  parseHtmlRenderMessage,
+  readHtmlRenderOverflow,
+} from "@t3tools/client-runtime/html-render-layout";
 import { insertComposerCitation, useComposerQuoteLocked } from "./Composer.tsx";
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
+  HTML_RENDER_NATIVE_LAYOUT_SCRIPT,
   HTML_RENDER_NATIVE_SELECTION_SCRIPT,
+  htmlRenderHeightFollower,
+  readHtmlRenderContentHeight,
   readHtmlRenderSelection,
   htmlRenderFileName,
-  htmlRenderFrameHeight,
+  htmlRenderFitHeight,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   type HtmlRenderReference,
@@ -40,39 +48,6 @@ const ROW_BOTTOM_MARGIN = 8;
 const ACTION_ROW_HEIGHT = 32;
 const FULL_SCREEN_GUTTER = 16;
 
-const OVERFLOW_MESSAGE_TYPE = "t3-html-render-overflow";
-
-// apps/mobile's HtmlRenderWebView: an inline frame reports whether its page overflows, and only
-// then takes scroll gestures from the timeline.
-const OVERFLOW_SCRIPT = `(function(){var last;function report(){var d=document.documentElement,b=document.body;var x=Math.max(d.scrollWidth,b?b.scrollWidth:0)>window.innerWidth+1,y=Math.max(d.scrollHeight,b?b.scrollHeight:0)>window.innerHeight+1,o=x+","+y;if(o===last)return;last=o;window.ReactNativeWebView.postMessage(JSON.stringify({type:${JSON.stringify(OVERFLOW_MESSAGE_TYPE)},x:x,y:y}));}report();if(window.ResizeObserver){var r=new ResizeObserver(report);r.observe(document.documentElement);if(document.body)r.observe(document.body);}window.addEventListener("resize",report);})();true;`;
-
-type Overflow = { readonly x: boolean; readonly y: boolean };
-
-const NO_OVERFLOW: Overflow = { x: false, y: false };
-
-function parseMessage(data: string): unknown {
-  let message: unknown;
-  try {
-    message = JSON.parse(data);
-  } catch {
-    return null;
-  }
-  return message;
-}
-
-function readOverflowMessage(message: unknown): Overflow | null {
-  return typeof message === "object" &&
-    message !== null &&
-    "type" in message &&
-    message.type === OVERFLOW_MESSAGE_TYPE &&
-    "x" in message &&
-    typeof message.x === "boolean" &&
-    "y" in message &&
-    typeof message.y === "boolean"
-    ? { x: message.x, y: message.y }
-    : null;
-}
-
 function htmlRenderResource(attachmentId: string, title: string) {
   return {
     _tag: "attachment",
@@ -91,6 +66,7 @@ function HtmlRenderFrame(props: {
   readonly uri: string;
   readonly onCite?: ((text: string) => boolean) | undefined;
   readonly nested: boolean;
+  readonly onContentHeight?: (height: number) => void;
   readonly onLoad: () => void;
   readonly onLoadError?: () => void;
 }) {
@@ -105,7 +81,8 @@ function HtmlRenderFrame(props: {
   const [initialTheme] = useState(theme);
   const [generation, setGeneration] = useState(0);
   const [loaded, setLoaded] = useState(false);
-  const [overflow, setOverflow] = useState(NO_OVERFLOW);
+  const [overflow, setOverflow] = useState(NO_HTML_RENDER_OVERFLOW);
+  const [followHeight] = useState(htmlRenderHeightFollower);
   const crashes = useRef(0);
   const post = useRef<PostToPage | null>(null);
   const shownTheme = useRef<HtmlRenderTheme | null>(null);
@@ -123,7 +100,7 @@ function HtmlRenderFrame(props: {
     setSelected("");
     shownTheme.current = null;
     setLoaded(false);
-    setOverflow(NO_OVERFLOW);
+    setOverflow(NO_HTML_RENDER_OVERFLOW);
     setGeneration((value) => value + 1);
   };
   return (
@@ -143,7 +120,10 @@ function HtmlRenderFrame(props: {
         opensLinksExternally
         nested={props.nested}
         scrollEnabled={!props.nested || overflow.x || overflow.y}
-        injectedScript={(props.nested ? OVERFLOW_SCRIPT : "") + HTML_RENDER_NATIVE_SELECTION_SCRIPT}
+        injectedScript={
+          (props.nested ? HTML_RENDER_NATIVE_LAYOUT_SCRIPT : "") +
+          HTML_RENDER_NATIVE_SELECTION_SCRIPT
+        }
         onAttach={(send) => {
           post.current = send;
           return () => {
@@ -159,7 +139,7 @@ function HtmlRenderFrame(props: {
         onLoadError={() => props.onLoadError?.()}
         onTerminate={restart}
         onMessage={(data) => {
-          const message = parseMessage(data);
+          const message = parseHtmlRenderMessage(data);
           const selection = readHtmlRenderSelection(message);
           if (selection !== undefined) setSelected(selection?.text ?? "");
           if (selection && props.nested && container.current) {
@@ -173,8 +153,13 @@ function HtmlRenderFrame(props: {
               }),
             );
           }
-          const next = props.nested ? readOverflowMessage(message) : null;
-          if (next !== null) setOverflow(next);
+          if (props.nested) {
+            const height = readHtmlRenderContentHeight(message);
+            if (height !== undefined)
+              props.onContentHeight?.(followHeight(height, performance.now()));
+            const next = readHtmlRenderOverflow(message);
+            if (next !== undefined) setOverflow(next);
+          }
         }}
       />
       {props.onCite && selected ? (
@@ -311,7 +296,8 @@ export function TimelineHtmlRender(props: {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const width = useTimelineEmbedWidth();
   const { attachmentId, title } = props.render;
-  const height = htmlRenderFrameHeight(props.render, width);
+  const [contentHeight, setContentHeight] = useState<number>();
+  const height = htmlRenderFitHeight(props.render, width, contentHeight);
   const resource = htmlRenderResource(attachmentId, title);
   const page = useHtmlRenderPage(props.environmentId, resource);
   return (
@@ -368,6 +354,7 @@ export function TimelineHtmlRender(props: {
                 : undefined
             }
             nested
+            onContentHeight={setContentHeight}
             onLoad={page.handleLoad}
             onLoadError={page.handleLoadError}
           />

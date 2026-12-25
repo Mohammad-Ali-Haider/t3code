@@ -41,6 +41,7 @@ export const generateHtmlRender = Effect.fn("generateHtmlRender")(function* (che
           "bootstrap.js",
           "escape.js",
           "filePreviewScroll.js",
+          "nativeLayout.js",
           "nativeOpenImage.js",
           "selection.js",
         ],
@@ -48,7 +49,8 @@ export const generateHtmlRender = Effect.fn("generateHtmlRender")(function* (che
         write: false,
         bundle: true,
         format: "iife",
-        target: "es2022",
+        // Android 9 ships WebView 66. Unsupported syntax prevents the whole injected script from running.
+        target: "chrome66",
         minify: true,
       }),
     catch: (cause) => new HtmlRenderBuildError({ stage: "build", cause }),

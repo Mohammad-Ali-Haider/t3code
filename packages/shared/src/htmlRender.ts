@@ -24,6 +24,7 @@ import {
   base as baseCss,
   bootstrap,
   escape,
+  nativeLayout,
   nativeOpenImage,
   selection,
   filePreviewScroll,
@@ -114,7 +115,7 @@ function measuredHeight(heights: NonNullable<HtmlRenderReference["heights"]>, wi
   return Math.max(heights[low]![1], heights[above]![1]);
 }
 
-/** Mobile frames scroll internally and retain the smaller height limit. */
+/** Fallback for frames without a live size or a nearby width sample. */
 export function htmlRenderFrameHeight(reference: HtmlRenderReference, width: number) {
   const heights = reference.heights;
   if (heights === undefined || heights.length === 0) {
@@ -512,6 +513,7 @@ function rootRule(theme: HtmlRenderTheme): string {
  * Inject this there and read its messages with `readHtmlRenderImageRequest`.
  */
 export const HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT = `${nativeOpenImage}true;`;
+export const HTML_RENDER_NATIVE_LAYOUT_SCRIPT = `${nativeLayout}true;`;
 
 // The tag patterns below stop at the next `<` outside a quoted value, so matching stays linear in
 // the length of the document.

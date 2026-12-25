@@ -14,6 +14,7 @@ import {
   noIssuePicks,
 } from "@t3tools/client-runtime/issue-selection";
 import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
+import { changeRequestReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -543,8 +544,9 @@ export function IssueDetailPanel({
     return <IssueDetailGhost seed={listEntry} />;
   }
 
+  const page = { provider: detail.tracker, url: detail.url };
   const markdownContext = {
-    extensions: { mediaPage: { provider: detail.tracker, url: detail.url } },
+    extensions: { issue: { ...page, autolinks: changeRequestReferenceAutolinker(page) } },
     lineBreaks: false,
     threadRef,
     repository: null,

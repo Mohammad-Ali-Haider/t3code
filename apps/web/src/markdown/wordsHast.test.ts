@@ -9,6 +9,7 @@ import {
   type WordsHastOptions,
 } from "./wordsHast";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
+import { changeRequestReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
 
 const ASSISTANT: WordsHastOptions = {
   math: false,
@@ -513,14 +514,14 @@ describe("wordsHast", () => {
     expect(wordsHtml("$x^2$", { math: true, extensions: { changeRequest } })).toContain("<svg ");
   });
 
-  it("resolves an issue's GitLab uploads on its project and still typesets its math", () => {
+  it("resolves an issue's GitLab uploads and references on its project and typesets its math", () => {
     const upload = `/uploads/${"0".repeat(32)}/shot.png`;
-    const html = wordsHtml(`![shot](${upload}) \\(x^2\\)`, {
+    const page = { provider: "gitlab", url: "https://gitlab.example.com/group/app/-/issues/3" };
+    const html = wordsHtml(`![shot](${upload}) \\(x^2\\) !15`, {
       math: true,
-      extensions: {
-        mediaPage: { provider: "gitlab", url: "https://gitlab.example.com/group/app/-/issues/3" },
-      },
+      extensions: { issue: { ...page, autolinks: changeRequestReferenceAutolinker(page) } },
     });
+    expect(html).toContain('href="https://gitlab.example.com/group/app/-/merge_requests/15"');
     expect(html).toContain(`src="https://gitlab.example.com/group/app${upload}"`);
     expect(html).toContain("<svg ");
   });

@@ -7,18 +7,15 @@ export interface ReferenceAutolinker {
   readonly candidate?: RegExp | undefined;
 }
 
-/**
- * Finds the references the change request's host links in plain text, resolved against the change
- * request's repository. Null when the host links none.
- */
+/** Finds references in prose relative to the issue or change request's own repository. */
 export function changeRequestReferenceAutolinker(
-  changeRequest: { readonly provider: string; readonly url: string } | null | undefined,
+  page: { readonly provider: string; readonly url: string } | null | undefined,
 ): ReferenceAutolinker | null {
-  if (!changeRequest) return null;
-  const find = sourceControlClients.get(changeRequest.provider).referenceAutolinks;
-  const repositoryUrl = sourceControlClients.parseChangeRequestUrl(changeRequest.url)?.link
-    .repositoryUrl;
-  if (find === undefined || repositoryUrl === undefined) return null;
+  if (!page) return null;
+  const find = sourceControlClients.get(page.provider).referenceAutolinks;
+  if (find === undefined) return null;
+  const repositoryUrl = pageRepositoryUrl(page);
+  if (repositoryUrl === null) return null;
   const autolinks = (text: string) => find(text, repositoryUrl);
   autolinks.candidate = find.candidate;
   return autolinks;
@@ -29,12 +26,14 @@ function pageRepositoryUrl(page: {
   readonly provider: string;
   readonly url: string;
 }): string | null {
-  const link = sourceControlClients.parseChangeRequestUrl(page.url)?.link;
-  if (link) return link.repositoryUrl;
+  const host = sourceControlClients.find(page.provider);
   const url = parseUrl(page.url);
-  return (
-    url && (sourceControlClients.find(page.provider)?.repositoryUrlFromPage?.(url, true) ?? null)
-  );
+  if (!host || !url) return null;
+  const changeRequest = host.parseChangeRequestUrl(url);
+  if (changeRequest) return changeRequest.repositoryUrl;
+  const issue = host.parseIssueUrl?.(url, true);
+  if (!issue) return null;
+  return host.repositoryUrlFromPage?.(url, true) ?? `${url.origin}/${issue.scope}`;
 }
 
 /**

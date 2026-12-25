@@ -10,9 +10,11 @@ import { find, html as htmlSchema, svg as svgSchema } from "property-information
 import { resolveCodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { resolveCodexFileCitationLink } from "@t3tools/shared/codexFileCitations";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
-import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-clients";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
-import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
+import {
+  type ReferenceAutolinker,
+  resolveChangeRequestMediaUrl,
+} from "@t3tools/client-runtime/pull-request-references";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
 import { ascendingRangeLookup, type MarkdownRange } from "@t3tools/shared/markdownRanges";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
@@ -35,6 +37,12 @@ import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
 import { setBareLinkMeasure } from "@t3tools/shared/markdownClipboard";
 import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 
+interface ForgeMarkdownPage {
+  readonly provider: string;
+  readonly url: string;
+  readonly autolinks: ReferenceAutolinker | null;
+}
+
 /** What a kind of message adds to chat Markdown. Pass a stable object: renderers cache by it. */
 export interface MarkdownExtensions {
   /**
@@ -55,14 +63,8 @@ export interface MarkdownExtensions {
     readonly maxLength: number;
     readonly html?: "text";
   };
-  /** A change request's body: root-relative media resolve on its host, and references link. */
-  readonly changeRequest?: {
-    readonly provider: string;
-    readonly url: string;
-    readonly autolinks: ((text: string) => ReadonlyArray<ReferenceAutolink>) | null;
-  };
-  /** An issue's body: root-relative media resolve on its host, with no other forge formatting. */
-  readonly mediaPage?: { readonly provider: string; readonly url: string };
+  readonly changeRequest?: ForgeMarkdownPage;
+  readonly issue?: ForgeMarkdownPage;
   /** Expand GitHub `:alias:` emoji shortcodes in prose outside code. */
   readonly githubEmoji?: boolean;
   /**
@@ -733,6 +735,7 @@ interface StashedMath {
 }
 
 interface Walk {
+  readonly page: ForgeMarkdownPage | undefined;
   /** Words' hast for more Markdown, rendered with the same options; `indent` as leadingWhitespace's. */
   readonly render: (markdown: string, indent: number) => Root;
   /** Reference definitions for re-rendering `markdown`; its own come first, as the first one wins. */
@@ -948,7 +951,7 @@ const link = (href: string, label: string, properties: Element["properties"] = {
   children: [{ type: "text", value: label }],
 });
 
-/** Links in text: absolute file paths (remarkLinkAbsoluteFilePaths), then a change request's references. */
+/** Links in text: absolute file paths (remarkLinkAbsoluteFilePaths), then repository references. */
 function linkText(value: string, walk: Walk): ElementContent[] | null {
   let parts: ElementContent[] = [];
   let offset = 0;
@@ -967,7 +970,7 @@ function linkText(value: string, walk: Walk): ElementContent[] | null {
     offset = index + path.length;
   }
   if (offset < value.length) parts.push({ type: "text", value: value.slice(offset) });
-  const autolinks = walk.options.extensions.changeRequest?.autolinks;
+  const autolinks = walk.page?.autolinks;
   if (autolinks) {
     parts = parts.flatMap((part) => {
       if (part.type !== "text") return [part];
@@ -1081,13 +1084,11 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
     } else if (tagName === "a" && typeof props.href === "string") {
       // remarkNormalizeLinksAndTagInlineCode: a Windows drive path links as a file URL.
       const path = windowsPath(props.href);
-      const page = walk.options.extensions.changeRequest ?? walk.options.extensions.mediaPage;
-      const href = page ? resolveChangeRequestMediaUrl(props.href, page) : props.href;
+      const href = walk.page ? resolveChangeRequestMediaUrl(props.href, walk.page) : props.href;
       props.href = path ? driveFileUrl(path) : normalizeUri(href);
       if (child.position) props.href = restoreIpv6Host(props.href);
     } else if (tagName === "img" && typeof props.src === "string") {
-      const page = walk.options.extensions.changeRequest ?? walk.options.extensions.mediaPage;
-      const src = page ? resolveChangeRequestMediaUrl(props.src, page) : props.src;
+      const src = walk.page ? resolveChangeRequestMediaUrl(props.src, walk.page) : props.src;
       props.src = windowsPath(src) ?? normalizeUri(src);
     } else if (tagName === "code" && isElement(node, "pre")) {
       if (props.dataMeta !== undefined) {
@@ -1929,6 +1930,7 @@ export function wordsHast(markdown: string, options: WordsHastOptions): Root {
   const tree = insights?.tree ?? parse(source, renderOptions);
   let documentDefinitions: string[] | undefined;
   const walk: Walk = {
+    page: extensions.changeRequest ?? extensions.issue,
     definitions: (markdown) =>
       [
         ...markdownReferenceDefinitions(markdown),
